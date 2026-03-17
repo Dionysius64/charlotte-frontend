@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
+import 'dart:async';
 
 import '../models/message.dart';
 import '../utils/app_logger.dart';
@@ -23,11 +24,15 @@ class _ChatWidgetState extends State<ChatWidget> {
 
   late String conversationLabel;
 
-  int avatarIndex = 0;
+  List<Message> messages = [];
 
-  List<Message> messages = [
-    Message(author: "System", message: "Chat initialized"),
-  ];
+  final TextEditingController textController = TextEditingController();
+
+  Timer? pollingTimer;
+
+  final int pollingIntervalMs = 2000; // configurable later
+
+  String? lastTimestamp;
 
   @override
   void initState() {
@@ -35,87 +40,118 @@ class _ChatWidgetState extends State<ChatWidget> {
 
     conversationLabel = widget.conversationTitle;
 
-    fetchAvatar();
+    startPolling();
   }
 
-  /// Fetch avatar index from backend
-  Future<void> fetchAvatar() async {
+  @override
+  void dispose() {
+    pollingTimer?.cancel();
+    textController.dispose();
+    super.dispose();
+  }
+
+  // -------------------------
+  // POLLING
+  // -------------------------
+
+  void startPolling() {
+    pollingTimer = Timer.periodic(
+      Duration(milliseconds: pollingIntervalMs),
+      (_) => fetchMessages(),
+    );
+  }
+
+  Future<void> fetchMessages() async {
 
     try {
 
-      final url = Uri.parse("http://127.0.0.1:8000/avatar");
+      final uri = Uri.parse(
+        "http://127.0.0.1:8000/messages"
+      ).replace(queryParameters: {
+        if (lastTimestamp != null) "last_timestamp": lastTimestamp!
+      });
 
-      final response = await http.get(url);
+      final response = await http.get(uri);
 
       if (response.statusCode == 200) {
 
         final data = jsonDecode(response.body);
+        final List newMessages = data["messages"];
 
-        setState(() {
-          avatarIndex = data["avatar_index"];
-        });
+        if (newMessages.isNotEmpty) {
 
-        logger.i("Avatar updated: $avatarIndex");
+          setState(() {
+
+            for (var m in newMessages) {
+              final msg = Message.fromJson(m);
+              messages.add(msg);
+              lastTimestamp = msg.timestamp;
+            }
+
+          });
+
+          logger.i("Received ${newMessages.length} messages");
+
+        }
 
       } else {
-
-        logger.e("Avatar fetch failed: ${response.statusCode}");
-
+        logger.e("Polling failed: ${response.statusCode}");
       }
 
     } catch (e) {
-
-      logger.e("Avatar fetch error: $e");
-
+      logger.e("Polling error: $e");
     }
-
   }
 
-  /// Fetch next message from backend
-  Future<void> fetchMessage() async {
+  // -------------------------
+  // SEND MESSAGE
+  // -------------------------
+
+  Future<void> sendMessage() async {
+
+    final text = textController.text.trim();
+
+    if (text.isEmpty) return;
 
     try {
 
-      final url = Uri.parse("http://127.0.0.1:8000/next_message");
+      final url = Uri.parse("http://127.0.0.1:8000/send_message");
 
-      final response = await http.get(url);
+      final body = jsonEncode({
+        "author": "Client",
+        "message": text,
+        "timestamp": DateTime.now().toIso8601String(),
+        "emotion": 0,
+      });
+
+      final response = await http.post(
+        url,
+        headers: {"Content-Type": "application/json"},
+        body: body,
+      );
 
       if (response.statusCode == 200) {
 
-        final data = jsonDecode(response.body);
+        logger.i("Message sent");
 
-        setState(() {
-
-          messages.add(
-            Message.fromJson(data),
-          );
-
-        });
-
-        logger.i("Message received: ${data["message"]}");
+        textController.clear(); // clear input
 
       } else {
-
-        logger.e("Message fetch failed: ${response.statusCode}");
-
+        logger.e("Send failed: ${response.statusCode}");
       }
 
     } catch (e) {
-
-      logger.e("Message fetch error: $e");
-
+      logger.e("Send error: $e");
     }
-
   }
 
-  void onButtonClick() {
-
-    logger.i("Button pressed");
-
-    fetchMessage();
-    fetchAvatar();
-
+  void onSendPressed() {
+    sendMessage();
   }
+
+  // -------------------------
+  // UI
+  // -------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -123,16 +159,14 @@ class _ChatWidgetState extends State<ChatWidget> {
     return Column(
       children: [
 
-        /// Header
+        // HEADER
         Container(
           padding: const EdgeInsets.all(10),
 
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-
             children: [
 
-              /// Conversation label
               Text(
                 conversationLabel,
                 style: const TextStyle(
@@ -141,38 +175,47 @@ class _ChatWidgetState extends State<ChatWidget> {
                 ),
               ),
 
-              /// Avatar image
               Container(
                 width: 120,
                 height: 120,
-
-                decoration: BoxDecoration(
-                  border: Border.all(color: Colors.white30),
-                ),
-
-                child: Image.asset(
-                  "assets/avatars/avatar$avatarIndex.png",
-                  fit: BoxFit.cover,
-                ),
+                color: Colors.grey,
+                child: const Icon(Icons.person),
               ),
-
             ],
           ),
         ),
 
-        /// Chat area
+        // CHAT AREA
         Expanded(
           child: MessageList(messages: messages),
         ),
 
-        /// Bottom button
+        // INPUT ROW
         Container(
-          alignment: Alignment.bottomRight,
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(10),
 
-          child: ElevatedButton(
-            onPressed: onButtonClick,
-            child: const Text("Add Message"),
+          child: Row(
+            children: [
+
+              // TEXT INPUT
+              Expanded(
+                child: TextField(
+                  controller: textController,
+                  decoration: const InputDecoration(
+                    hintText: "Type a message...",
+                  ),
+                ),
+              ),
+
+              const SizedBox(width: 10),
+
+              // SEND BUTTON
+              ElevatedButton(
+                onPressed: onSendPressed,
+                child: const Text("SEND"),
+              ),
+
+            ],
           ),
         ),
 
