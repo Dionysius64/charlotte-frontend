@@ -90,16 +90,16 @@ class _ChatWidgetState extends State<ChatWidget> {
 
           });
 
-          logger.i("Received ${newMessages.length} messages");
+          logger.info("RECV → ${newMessages.length} messages");
 
         }
 
       } else {
-        logger.e("Polling failed: ${response.statusCode}");
+        logger.error("Polling failed: ${response.statusCode}");
       }
 
     } catch (e) {
-      logger.e("Polling error: $e");
+      logger.error("Polling error: $e");
     }
   }
 
@@ -132,20 +132,27 @@ class _ChatWidgetState extends State<ChatWidget> {
 
       if (response.statusCode == 200) {
 
-        logger.i("Message sent");
+        logger.info("SEND → author=Client | message=$text | emotion=0");
 
         textController.clear(); // clear input
 
       } else {
-        logger.e("Send failed: ${response.statusCode}");
+        logger.error("Send failed: ${response.statusCode}");
       }
 
     } catch (e) {
-      logger.e("Send error: $e");
+      logger.error("Send error: $e");
     }
   }
 
   void onSendPressed() {
+    final text = textController.text.trim();
+
+    if (text.isEmpty) {
+      logger.info("SEND blocked: empty message");
+      return;
+    }
+
     sendMessage();
   }
 
@@ -201,9 +208,17 @@ class _ChatWidgetState extends State<ChatWidget> {
               Expanded(
                 child: TextField(
                   controller: textController,
+
                   decoration: const InputDecoration(
                     hintText: "Type a message...",
                   ),
+
+                  // ✅ ENTER KEY SUPPORT
+                  onSubmitted: (_) {
+                    onSendPressed();
+                  },
+
+                  textInputAction: TextInputAction.send,
                 ),
               ),
 
